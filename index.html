@@ -468,12 +468,13 @@
                 // Update document title dynamically to exactly the restaurant name
                 document.title = restaurant.name;
 
-                const catRes = await fetch(`${PB_URL}/api/collections/menu_categories/records?sort=order&filter=(restaurant="${restaurant.id}")`);
+                const categoriesFilter = `restaurant="${restaurant.id}" && qr_hidden != true`;
+                const catRes = await fetch(`${PB_URL}/api/collections/menu_categories/records?sort=order&filter=(${encodeURIComponent(categoriesFilter)})`);
                 
                 if (!catRes.ok) throw new Error('Failed to fetch categories');
                 
                 const catData = await catRes.json();
-                const categories = catData.items;
+                const categories = (catData.items || []).filter(c => c.qr_hidden !== true);
 
                 if (categories.length === 0) {
                     container.innerHTML = `
@@ -485,13 +486,31 @@
                     return;
                 }
 
-                const itemsFilter = categories.map(c => `category="${c.id}"`).join(' || ');
+                const categoryIdsFilter = categories.map(c => `category="${c.id}"`).join(' || ');
+                const itemsFilter = `qr_hidden != true && (${categoryIdsFilter})`;
                 const itemRes = await fetch(`${PB_URL}/api/collections/menu_items/records?perPage=500&filter=(${encodeURIComponent(itemsFilter)})`);
                 
                 if (!itemRes.ok) throw new Error('Failed to fetch items');
                 
                 const itemData = await itemRes.json();
-                const items = itemData.items;
+                const items = (itemData.items || []).filter(i => i.qr_hidden !== true);
+
+                const visibleCategories = categories
+                    .map(category => ({
+                        ...category,
+                        items: items.filter(i => i.category === category.id)
+                    }))
+                    .filter(category => category.items.length > 0);
+
+                if (visibleCategories.length === 0) {
+                    container.innerHTML = `
+                        <div class="p-6 text-center text-slate-500 bg-slate-50 dark:bg-slate-900/20 rounded-xl border border-slate-200 dark:border-slate-800">
+                            <span class="material-icons-round text-4xl mb-2">restaurant</span>
+                            <p>Menü yakında hazır.</p>
+                        </div>
+                    `;
+                    return;
+                }
 
                 let html = '';
 
@@ -515,9 +534,8 @@
                     return url;
                 }
 
-                categories.forEach(category => {
-                    const categoryItems = items.filter(i => i.category === category.id);
-                    if (categoryItems.length === 0) return;
+                visibleCategories.forEach(category => {
+                    const categoryItems = category.items;
 
                     const catIcon = iconMap[category.name] || "restaurant";
                     
