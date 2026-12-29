@@ -175,7 +175,7 @@
 
         <div id="logo-container" class="logo-container large rounded-full flex items-center justify-center p-3">
             <img alt="Vira Burger Logo" class="w-full h-full object-contain"
-                src="assets/vira_burger_logo-transformed.png" />
+                src="assets/vira_burger_logo-transformed.png" fetchpriority="high" />
         </div>
         <button id="scroll-to-menu" class="scroll-arrow" aria-label="Menüye kaydır">
             <span class="material-icons-round">keyboard_arrow_down</span>
@@ -240,16 +240,16 @@
 
     <div id="image-modal" class="image-modal" aria-hidden="true">
         <div class="image-modal__content" role="dialog" aria-modal="true">
-            <img id="image-modal-img" class="image-modal__img" alt="" />
+            <img id="image-modal-img" class="image-modal__img" alt="" decoding="async" />
         </div>
     </div>
 
-    <script>
+    <script type="module">
+        import PocketBase from 'https://cdn.jsdelivr.net/npm/pocketbase@0.26.2/dist/pocketbase.es.mjs';
+
         // Smooth scroll-based logo animation
-        const hero = document.getElementById('hero');
         const logoContainer = document.getElementById('logo-container');
         const stickyHeader = document.getElementById('sticky-header');
-        const menuContent = document.getElementById('menu-content');
 
         // Use dynamic viewport height to handle mobile browser UI changes
         function getViewportHeight() {
@@ -258,24 +258,24 @@
 
         const logoStartSize = 256; // 16rem = 256px
         const logoEndSize = 80; // 5rem = 80px
-        
+
         let isAutoScrolling = false;
         let hasTriggeredScroll = false;
-        
+
         function updateOnScroll() {
             const scrollY = window.scrollY;
             const scrollThreshold = getViewportHeight();
             const progress = Math.min(scrollY / scrollThreshold, 1);
-            
+
             // Interpolate logo size
             const currentSize = logoStartSize - (logoStartSize - logoEndSize) * progress;
             logoContainer.style.width = currentSize + 'px';
             logoContainer.style.height = currentSize + 'px';
-            
+
             // Move logo up as we scroll (stays in view longer)
             const logoTranslateY = -scrollY * 0.5;
             logoContainer.style.transform = `translateY(${logoTranslateY}px)`;
-            
+
             // Fade in sticky header as hero scrolls away
             if (progress > 0.8) {
                 const headerOpacity = (progress - 0.8) / 0.2;
@@ -285,20 +285,20 @@
                 stickyHeader.style.opacity = 0;
                 stickyHeader.style.pointerEvents = 'none';
             }
-            
+
             // Hide hero logo when sticky is fully visible
             if (progress >= 1) {
                 logoContainer.style.opacity = 0;
             } else {
                 logoContainer.style.opacity = 1;
             }
-            
+
             // Reset trigger when scrolled back to top
             if (scrollY === 0) {
                 hasTriggeredScroll = false;
             }
         }
-        
+
         // Auto-scroll when user starts scrolling down from hero
         function easeInOutCubic(t) {
             return t < 0.5 ? 4 * t * t * t : 1 - Math.pow(-2 * t + 2, 3) / 2;
@@ -375,27 +375,19 @@
             }
         });
 
-        const previewImages = document.querySelectorAll('#menu-content img');
-        previewImages.forEach((img) => {
-            img.style.cursor = 'zoom-in';
-            img.addEventListener('click', () => {
-                openImageModal(img.src, img.alt);
-            });
-        });
-        
         // Detect scroll intent via wheel
         window.addEventListener('wheel', (e) => {
             if (e.deltaY > 0 && window.scrollY <= 1 && !hasTriggeredScroll) {
                 triggerAutoScroll();
             }
         }, { passive: true });
-        
+
         // Touch support for mobile
         let touchStartY = 0;
         window.addEventListener('touchstart', (e) => {
             touchStartY = e.touches[0].clientY;
         }, { passive: true });
-        
+
         window.addEventListener('touchmove', (e) => {
             const touchY = e.touches[0].clientY;
             const deltaY = touchStartY - touchY;
@@ -403,7 +395,7 @@
                 triggerAutoScroll();
             }
         }, { passive: true });
-        
+
         window.addEventListener('scroll', () => {
             updateOnScroll();
 
@@ -412,201 +404,434 @@
                 triggerAutoScroll();
             }
         }, { passive: true });
-        
+
         // Initial call
         updateOnScroll();
 
-        // Menu Data Fetching
+        // PocketBase Menu Data Fetching
         const PB_URL = 'https://pocketbase.pulsarsoftwares.com';
+        const pb = new PocketBase(PB_URL);
+        const restaurantCache = new Map();
+
+        const SWITCHER_SLUGS = ['vira_burger', 'vira_pilav'];
+        const INACTIVE_SWITCHER_CLASSES = [
+            'text-slate-600',
+            'dark:text-slate-300',
+            'hover:text-primary',
+            'dark:hover:text-primary',
+        ];
+        const ACTIVE_SWITCHER_CLASSES = ['bg-primary', 'text-white', 'shadow-md'];
+
+        function getImageUrl(record, thumb = '300x300') {
+            const filename = typeof record?.image === 'string' ? record.image.trim() : '';
+            if (!record || !filename) return '';
+            return pb.files.getURL(record, filename, { thumb });
+        }
+
+        function getImageSrcset(record) {
+            const filename = typeof record?.image === 'string' ? record.image.trim() : '';
+            if (!record || !filename) return '';
+            return [
+                `${pb.files.getURL(record, filename, { thumb: '100x100' })} 100w`,
+                `${pb.files.getURL(record, filename, { thumb: '300x300' })} 300w`,
+            ].join(', ');
+        }
+
+        function displayPrice(item, isPhoneMenu) {
+            if (isPhoneMenu && Number(item.phone_price) > 0) return Number(item.phone_price);
+            return Number(item.price) || 0;
+        }
+
+        function displayChoicePrice(choice, isPhoneMenu) {
+            if (isPhoneMenu && choice.phonePrice !== null && choice.phonePrice !== undefined) {
+                return Number(choice.phonePrice) || 0;
+            }
+            return Number(choice.price) || 0;
+        }
+
+        function getCategoryIcon(name) {
+            const normalized = String(name || '').toLocaleUpperCase('tr-TR');
+            if (normalized.includes('TAVUK')) return 'set_meal';
+            if (normalized.includes('BURGER')) return 'lunch_dining';
+            if (normalized.includes('PİLAV') || normalized.includes('PILAV')) return 'rice_bowl';
+            if (normalized.includes('İÇECEK') || normalized.includes('ICECEK')) return 'local_drink';
+            if (normalized.includes('TATLI')) return 'icecream';
+            if (normalized.includes('SOS')) return 'water_drop';
+            if (normalized.includes('EKSTRA')) return 'add_circle_outline';
+            return 'restaurant';
+        }
+
+        function getRestaurantPlaceholderIcon(restaurantSlug) {
+            if (restaurantSlug === 'vira_pilav') return 'rice_bowl';
+            if (restaurantSlug === 'vira_burger') return 'lunch_dining';
+            return 'restaurant';
+        }
+
+        function createEl(tag, className, text) {
+            const el = document.createElement(tag);
+            if (className) el.className = className;
+            if (text !== undefined && text !== null) el.textContent = String(text);
+            return el;
+        }
+
+        function createLoadingNode() {
+            const wrapper = createEl('div', 'flex justify-center items-center py-12');
+            wrapper.appendChild(createEl('div', 'animate-spin rounded-full h-12 w-12 border-4 border-primary border-t-transparent'));
+            return wrapper;
+        }
+
+        function createStatusCard({ icon, message, tone = 'slate', retryLabel, onRetry }) {
+            const toneClasses = tone === 'red'
+                ? 'text-red-500 bg-red-50 dark:bg-red-900/20 border-red-200 dark:border-red-800'
+                : 'text-slate-500 bg-slate-50 dark:bg-slate-900/20 border-slate-200 dark:border-slate-800';
+            const card = createEl('div', `p-6 text-center rounded-xl border ${toneClasses}`);
+            card.appendChild(createEl('span', 'material-icons-round text-4xl mb-2', icon));
+            card.appendChild(createEl('p', '', message));
+
+            if (retryLabel && typeof onRetry === 'function') {
+                const retryBtn = createEl(
+                    'button',
+                    'mt-4 px-4 py-2 bg-red-100 dark:bg-red-900/40 rounded-lg font-bold text-sm hover:bg-red-200 dark:hover:bg-red-900/60 transition-colors',
+                    retryLabel
+                );
+                retryBtn.type = 'button';
+                retryBtn.addEventListener('click', onRetry);
+                card.appendChild(retryBtn);
+            }
+
+            return card;
+        }
+
+        function createPhoneBanner() {
+            const banner = createEl(
+                'div',
+                'flex items-center gap-3 px-4 py-3 rounded-2xl bg-amber-50 dark:bg-amber-950/30 border border-primary/30 text-amber-900 dark:text-amber-200 shadow-sm'
+            );
+            const iconWrap = createEl(
+                'div',
+                'w-10 h-10 rounded-full bg-primary/15 flex items-center justify-center shrink-0 text-primary'
+            );
+            iconWrap.appendChild(createEl('span', 'material-icons-round text-xl', 'delivery_dining'));
+
+            const textWrap = createEl('div', 'min-w-0');
+            textWrap.appendChild(createEl('p', 'font-display text-lg tracking-wide leading-tight', 'Telefon / Paket Menü'));
+            textWrap.appendChild(
+                createEl('p', 'text-xs text-amber-800/80 dark:text-amber-200/80', 'Paket ve telefon siparişleri için güncel menü fiyatları')
+            );
+
+            banner.append(iconWrap, textWrap);
+            return banner;
+        }
+
+        function createImagePlaceholder(item, restaurantSlug) {
+            const placeholder = createEl(
+                'div',
+                'w-24 h-24 rounded-2xl shrink-0 border-2 border-primary/15 bg-amber-50/70 dark:bg-zinc-800/80 flex flex-col items-center justify-center gap-1 select-none'
+            );
+            placeholder.setAttribute('aria-hidden', 'true');
+            placeholder.appendChild(
+                createEl('span', 'material-icons-round text-3xl text-primary/45', getRestaurantPlaceholderIcon(restaurantSlug))
+            );
+            const initial = String(item?.name || '').trim().charAt(0).toLocaleUpperCase('tr-TR');
+            if (initial) {
+                placeholder.appendChild(
+                    createEl('span', 'text-[10px] font-bold text-slate-400 dark:text-slate-500 tracking-wider', initial)
+                );
+            }
+            return placeholder;
+        }
+
+        function createItemMedia(item, restaurantSlug) {
+            const thumbUrl = getImageUrl(item, '300x300');
+            if (!thumbUrl) {
+                return createImagePlaceholder(item, restaurantSlug);
+            }
+
+            const wrapper = createEl(
+                'div',
+                'w-24 h-24 rounded-2xl overflow-hidden shadow-lg border-2 border-primary/20 shrink-0 bg-slate-100 dark:bg-zinc-800'
+            );
+            const img = createEl('img', 'w-full h-full object-cover cursor-zoom-in');
+            img.src = thumbUrl;
+            const srcset = getImageSrcset(item);
+            if (srcset) {
+                img.srcset = srcset;
+                img.sizes = '96px';
+            }
+            img.alt = item.name || '';
+            img.width = 96;
+            img.height = 96;
+            img.loading = 'lazy';
+            img.decoding = 'async';
+
+            img.addEventListener('click', () => {
+                openImageModal(thumbUrl, item.name || '');
+            });
+            img.addEventListener('error', () => {
+                wrapper.replaceWith(createImagePlaceholder(item, restaurantSlug));
+            });
+
+            wrapper.appendChild(img);
+            return wrapper;
+        }
+
+        function createOptionsNode(item, isPhoneMenu) {
+            if (!Array.isArray(item?.options)) return null;
+
+            const validGroups = item.options.filter(
+                (group) => group && Array.isArray(group.choices) && group.choices.length > 0
+            );
+            if (validGroups.length === 0) return null;
+
+            const optionsContainer = createEl('div', 'mt-2.5 space-y-2');
+
+            for (const group of validGroups) {
+                const groupEl = createEl('div');
+                const labelText = group.type === 'multiple'
+                    ? `${group.name} • Ekstra`
+                    : (group.name || '');
+                if (labelText) {
+                    groupEl.appendChild(
+                        createEl('p', 'text-xs font-semibold uppercase tracking-wider text-slate-500 dark:text-slate-400', labelText)
+                    );
+                }
+
+                const listEl = createEl('div', 'flex flex-wrap gap-1.5 mt-1');
+                for (const choice of group.choices) {
+                    if (!choice) continue;
+                    const isDefaultSingle = group.type === 'single' && choice.isDefault === true;
+                    const chipClasses = isDefaultSingle
+                        ? 'inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full text-xs border border-primary/40 bg-primary/5 dark:bg-primary/10 text-slate-700 dark:text-slate-200'
+                        : 'inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full text-xs border border-slate-200 dark:border-zinc-700 bg-white/70 dark:bg-zinc-900/60 text-slate-700 dark:text-slate-200';
+
+                    const chip = createEl('span', chipClasses);
+                    chip.appendChild(createEl('span', '', choice.name || ''));
+
+                    const choicePrice = displayChoicePrice(choice, isPhoneMenu);
+                    if (choicePrice > 0) {
+                        chip.appendChild(
+                            createEl('span', 'text-secondary dark:text-primary font-semibold whitespace-nowrap', `+${choicePrice} ₺`)
+                        );
+                    } else {
+                        chip.appendChild(
+                            createEl('span', 'text-emerald-700 dark:text-emerald-400 font-medium whitespace-nowrap', 'Dahil')
+                        );
+                    }
+
+                    listEl.appendChild(chip);
+                }
+
+                groupEl.appendChild(listEl);
+                optionsContainer.appendChild(groupEl);
+            }
+
+            return optionsContainer;
+        }
+
+        function updateSwitcher(slug, isPhoneMenu) {
+            const switcher = document.getElementById('restaurant-switcher');
+            if (!switcher) return;
+
+            for (const targetSlug of SWITCHER_SLUGS) {
+                const btn = document.getElementById(`switch-${targetSlug}`);
+                if (!btn) continue;
+
+                const nextParams = new URLSearchParams();
+                nextParams.set('r', targetSlug);
+                if (isPhoneMenu) nextParams.set('menu', 'phone');
+                btn.href = `?${nextParams.toString()}`;
+
+                btn.classList.remove(...ACTIVE_SWITCHER_CLASSES);
+                btn.classList.add(...INACTIVE_SWITCHER_CLASSES);
+
+                if (targetSlug === slug) {
+                    btn.classList.remove(...INACTIVE_SWITCHER_CLASSES);
+                    btn.classList.add(...ACTIVE_SWITCHER_CLASSES);
+                }
+            }
+
+            switcher.classList.remove('opacity-0');
+        }
+
+        async function resolveRestaurantBySlug(slug) {
+            if (!slug) return null;
+            if (restaurantCache.has(slug)) {
+                return restaurantCache.get(slug);
+            }
+
+            const safeSlug = String(slug).replace(/"/g, '\\"');
+            try {
+                const record = await pb.collection('restaurants').getFirstListItem(`slug = "${safeSlug}"`);
+                restaurantCache.set(slug, record);
+                return record;
+            } catch (error) {
+                if (error?.status === 404) return null;
+                throw error;
+            }
+        }
 
         async function loadMenu() {
             const container = document.getElementById('dynamic-menu-container');
             if (!container) return;
 
             const urlParams = new URLSearchParams(window.location.search);
-            let slug = urlParams.get('r');
+            let slug = (urlParams.get('r') || '').trim();
+            const isPhoneMenu = urlParams.get('menu') === 'phone';
 
             if (!slug) {
                 slug = 'vira_burger';
-                // Optional: Update the URL without reloading the page
-                window.history.replaceState({}, '', '?r=' + slug);
+                urlParams.set('r', slug);
+                window.history.replaceState({}, '', `?${urlParams.toString()}`);
             }
 
-            // Initialize Switcher
-            const switcher = document.getElementById('restaurant-switcher');
-            if (switcher) {
-                const activeBtn = document.getElementById(`switch-${slug}`);
-                if (activeBtn) {
-                    activeBtn.classList.remove('text-slate-600', 'dark:text-slate-300', 'hover:text-primary', 'dark:hover:text-primary');
-                    activeBtn.classList.add('bg-primary', 'text-white', 'shadow-md');
-                }
-                switcher.classList.remove('opacity-0');
-            }
+            updateSwitcher(slug, isPhoneMenu);
+            container.replaceChildren(createLoadingNode());
 
             try {
-                const safeSlug = String(slug).replace(/"/g, '\\"');
-                const restRes = await fetch(`${PB_URL}/api/collections/restaurants/records?filter=(slug="${encodeURIComponent(safeSlug)}")`);
-                
-                if (!restRes.ok) {
-                    throw new Error('Failed to fetch restaurant');
-                }
-                
-                const restData = await restRes.json();
-
-                if (!restData.items || restData.items.length === 0) {
-                    container.innerHTML = `
-                        <div class="p-6 text-center text-red-500 bg-red-50 dark:bg-red-900/20 rounded-xl border border-red-200 dark:border-red-800">
-                            <span class="material-icons-round text-4xl mb-2">qr_code_scanner</span>
-                            <p>QR kodu geçersiz. Lütfen masadaki karekodu tarayın.</p>
-                        </div>
-                    `;
+                const restaurant = await resolveRestaurantBySlug(slug);
+                if (!restaurant) {
+                    container.replaceChildren(
+                        createStatusCard({
+                            icon: 'qr_code_scanner',
+                            message: 'QR kodu geçersiz. Lütfen masadaki karekodu tarayın.',
+                            tone: 'red',
+                        })
+                    );
                     return;
                 }
 
-                const restaurant = restData.items[0];
+                document.title = isPhoneMenu ? `${restaurant.name} — Telefon Menü` : restaurant.name;
 
-                // Update document title dynamically to exactly the restaurant name
-                document.title = restaurant.name;
+                const visibilityFilter = isPhoneMenu
+                    ? 'qr_hidden != true && phone_qr_hidden != true'
+                    : 'qr_hidden != true';
 
-                const categoriesFilter = `restaurant="${restaurant.id}" && qr_hidden != true`;
-                const catRes = await fetch(`${PB_URL}/api/collections/menu_categories/records?sort=order&filter=(${encodeURIComponent(categoriesFilter)})`);
-                
-                if (!catRes.ok) throw new Error('Failed to fetch categories');
-                
-                const catData = await catRes.json();
-                const categories = (catData.items || []).filter(c => c.qr_hidden !== true);
+                const rawCategories = await pb.collection('menu_categories').getFullList({
+                    sort: 'order',
+                    filter: `restaurant = "${restaurant.id}" && ${visibilityFilter}`,
+                });
+
+                const categories = rawCategories.filter(
+                    (cat) => cat.qr_hidden !== true && (!isPhoneMenu || cat.phone_qr_hidden !== true)
+                );
 
                 if (categories.length === 0) {
-                    container.innerHTML = `
-                        <div class="p-6 text-center text-slate-500 bg-slate-50 dark:bg-slate-900/20 rounded-xl border border-slate-200 dark:border-slate-800">
-                            <span class="material-icons-round text-4xl mb-2">restaurant</span>
-                            <p>Menü yakında hazır.</p>
-                        </div>
-                    `;
+                    container.replaceChildren(
+                        createStatusCard({
+                            icon: 'restaurant',
+                            message: 'Menü yakında hazır.',
+                            tone: 'slate',
+                        })
+                    );
                     return;
                 }
 
-                const categoryIdsFilter = categories.map(c => `category="${c.id}"`).join(' || ');
-                const itemsFilter = `qr_hidden != true && (${categoryIdsFilter})`;
-                const itemRes = await fetch(`${PB_URL}/api/collections/menu_items/records?perPage=500&filter=(${encodeURIComponent(itemsFilter)})`);
-                
-                if (!itemRes.ok) throw new Error('Failed to fetch items');
-                
-                const itemData = await itemRes.json();
-                const items = (itemData.items || []).filter(i => i.qr_hidden !== true);
+                const categoryFilter = categories.map((cat) => `category = "${cat.id}"`).join(' || ');
+                const items = await pb.collection('menu_items').getFullList({
+                    sort: 'order',
+                    filter: `${visibilityFilter} && (${categoryFilter})`,
+                });
+
+                const itemsByCategory = new Map(categories.map((cat) => [cat.id, []]));
+                for (const item of items) {
+                    if (item.qr_hidden === true) continue;
+                    if (isPhoneMenu && item.phone_qr_hidden === true) continue;
+                    itemsByCategory.get(item.category)?.push(item);
+                }
 
                 const visibleCategories = categories
-                    .map(category => ({
-                        ...category,
-                        items: items.filter(i => i.category === category.id)
-                    }))
-                    .filter(category => category.items.length > 0);
+                    .map((cat) => ({ ...cat, items: itemsByCategory.get(cat.id) || [] }))
+                    .filter((cat) => cat.items.length > 0);
 
                 if (visibleCategories.length === 0) {
-                    container.innerHTML = `
-                        <div class="p-6 text-center text-slate-500 bg-slate-50 dark:bg-slate-900/20 rounded-xl border border-slate-200 dark:border-slate-800">
-                            <span class="material-icons-round text-4xl mb-2">restaurant</span>
-                            <p>Menü yakında hazır.</p>
-                        </div>
-                    `;
+                    container.replaceChildren(
+                        createStatusCard({
+                            icon: 'restaurant',
+                            message: 'Menü yakında hazır.',
+                            tone: 'slate',
+                        })
+                    );
                     return;
                 }
 
-                let html = '';
+                const fragment = document.createDocumentFragment();
 
-                // Optional: Update top header visually to show restaurant name
-                html += `<h1 class="font-display text-4xl text-center mb-8 text-primary">${restaurant.name}</h1>`;
-
-                const iconMap = {
-                    "ET BURGERLER": "restaurant",
-                    "TAVUK BURGERLER": "set_meal",
-                    "PİLAVLAR": "rice_bowl",
-                    "İÇECEKLER": "local_drink",
-                    "TATLILAR": "icecream"
-                };
-
-                function getImageUrl(record, thumb = '') {
-                    if (!record || !record.image) return '';
-                    let url = `${PB_URL}/api/files/${record.collectionId}/${record.id}/${record.image}`;
-                    if (thumb) {
-                        url += `?thumb=${thumb}`;
-                    }
-                    return url;
+                if (isPhoneMenu) {
+                    fragment.appendChild(createPhoneBanner());
                 }
 
-                visibleCategories.forEach(category => {
-                    const categoryItems = category.items;
+                fragment.appendChild(createEl('h1', 'font-display text-4xl text-center mb-8 text-primary', restaurant.name));
 
-                    const catIcon = iconMap[category.name] || "restaurant";
-                    
-                    let itemsHtml = categoryItems.map(item => {
-                        const borderColor = 'border-primary/20';
-                        const thumbUrl = getImageUrl(item, '100x100');
-                        const fullUrl = getImageUrl(item); // Original full quality
-                        
-                        const imgHtml = item.image ? `
-                <div class="w-24 h-24 rounded-2xl overflow-hidden shadow-lg border-2 ${borderColor} shrink-0 bg-slate-100 dark:bg-zinc-800">
-                    <img alt="${item.name}" class="w-full h-full object-cover" src="${thumbUrl}" data-full-src="${fullUrl}" loading="lazy" decoding="async" />
-                </div>` : '<div class="w-24 shrink-0"></div>';
-                        
-                        const ingHtml = (item.ingredients && Array.isArray(item.ingredients) && item.ingredients.length > 0)
-                            ? `<p class="text-sm text-slate-500 dark:text-slate-400 leading-relaxed">${item.ingredients.join(', ')}</p>`
-                            : '';
+                for (const category of visibleCategories) {
+                    const section = createEl('section');
+                    const headingWrap = createEl('div', 'flex items-center gap-2 mb-6');
+                    headingWrap.appendChild(createEl('span', 'material-icons-round text-secondary', getCategoryIcon(category.name)));
+                    headingWrap.appendChild(
+                        createEl('h2', 'font-display text-3xl text-secondary dark:text-orange-500 tracking-wide', category.name)
+                    );
+                    section.appendChild(headingWrap);
 
-                        return `
-            <div class="flex gap-4 group">
-                <div class="flex-1">
-                    <div class="flex justify-between items-start mb-1">
-                        <div class="flex items-center gap-1">
-                            <h3 class="font-display text-2xl text-slate-800 dark:text-white group-hover:text-primary transition-colors">
-                                ${item.name}
-                            </h3>
-                        </div>
-                        <span class="font-display text-2xl text-secondary dark:text-primary whitespace-nowrap ml-2">₺${item.price}</span>
-                    </div>
-                    ${ingHtml}
-                </div>
-                ${imgHtml}
-            </div>`;
-                    }).join('');
+                    const itemsList = createEl('div', 'space-y-8');
+                    for (const item of category.items) {
+                        const row = createEl('div', 'flex gap-4 group');
+                        const infoCol = createEl('div', 'flex-1 min-w-0');
 
-                    html += `
-    <section>
-        <div class="flex items-center gap-2 mb-6">
-            <span class="material-icons-round text-secondary">${catIcon}</span>
-            <h2 class="font-display text-3xl text-secondary dark:text-orange-500 tracking-wide">${category.name}</h2>
-        </div>
-        <div class="space-y-8">
-            ${itemsHtml}
-        </div>
-    </section>`;
-                });
+                        const titleRow = createEl('div', 'flex justify-between items-start mb-1 gap-2');
+                        const nameWrap = createEl('div', 'flex items-center gap-1 min-w-0');
+                        nameWrap.appendChild(
+                            createEl(
+                                'h3',
+                                'font-display text-2xl text-slate-800 dark:text-white group-hover:text-primary transition-colors',
+                                item.name
+                            )
+                        );
+                        titleRow.appendChild(nameWrap);
+                        titleRow.appendChild(
+                            createEl(
+                                'span',
+                                'font-display text-2xl text-secondary dark:text-primary whitespace-nowrap ml-2',
+                                `₺${displayPrice(item, isPhoneMenu)}`
+                            )
+                        );
+                        infoCol.appendChild(titleRow);
 
-                container.innerHTML = html;
+                        if (Array.isArray(item.ingredients) && item.ingredients.length > 0) {
+                            infoCol.appendChild(
+                                createEl('p', 'text-sm text-slate-500 dark:text-slate-400 leading-relaxed', item.ingredients.join(', '))
+                            );
+                        }
 
-                // Re-attach image modal listeners for dynamic images
-                const previewImages = container.querySelectorAll('img');
-                previewImages.forEach((img) => {
-                    img.style.cursor = 'zoom-in';
-                    img.addEventListener('click', () => {
-                        // Use data-full-src for high-quality, fallback to src
-                        openImageModal(img.dataset.fullSrc || img.src, img.alt);
-                    });
-                });
+                        const optionsNode = createOptionsNode(item, isPhoneMenu);
+                        if (optionsNode) {
+                            infoCol.appendChild(optionsNode);
+                        }
 
+                        row.append(infoCol, createItemMedia(item, restaurant.slug));
+                        itemsList.appendChild(row);
+                    }
+
+                    section.appendChild(itemsList);
+                    fragment.appendChild(section);
+                }
+
+                container.replaceChildren(fragment);
             } catch (err) {
+                if (err?.isAbort) return;
                 console.error('Error fetching menu:', err);
-                container.innerHTML = `
-                    <div class="p-6 text-center text-red-500 bg-red-50 dark:bg-red-900/20 rounded-xl border border-red-200 dark:border-red-800">
-                        <span class="material-icons-round text-4xl mb-2">error_outline</span>
-                        <p>Menü yüklenirken bir hata oluştu. Lütfen tekrar deneyin.</p>
-                        <button onclick="loadMenu()" class="mt-4 px-4 py-2 bg-red-100 dark:bg-red-900/40 rounded-lg font-bold text-sm hover:bg-red-200 dark:hover:bg-red-900/60 transition-colors">Tekrar Dene</button>
-                    </div>
-                `;
+                container.replaceChildren(
+                    createStatusCard({
+                        icon: 'error_outline',
+                        message: 'Menü yüklenirken bir hata oluştu. Lütfen tekrar deneyin.',
+                        tone: 'red',
+                        retryLabel: 'Tekrar Dene',
+                        onRetry: () => loadMenu(),
+                    })
+                );
             }
         }
 
-        document.addEventListener('DOMContentLoaded', loadMenu);
+        window.addEventListener('popstate', () => loadMenu());
+        loadMenu();
     </script>
 
 </body>
