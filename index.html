@@ -86,6 +86,10 @@
             transform: translateX(-50%) translateY(2px);
         }
 
+        body.phone-menu-active .scroll-arrow {
+            bottom: 6.25rem;
+        }
+
         .order-link {
             transition: transform 0.2s ease, filter 0.2s ease, opacity 0.2s ease;
         }
@@ -237,6 +241,31 @@
         <span class="material-icons-round block dark:hidden">dark_mode</span>
         <span class="material-icons-round hidden dark:block">light_mode</span>
     </button>
+
+    <div id="phone-order-bar" class="fixed bottom-0 inset-x-0 z-40 px-4 pt-2 pb-[max(0.75rem,env(safe-area-inset-bottom))] pointer-events-none hidden">
+        <div class="max-w-md mx-auto pointer-events-auto bg-white/85 dark:bg-zinc-900/85 backdrop-blur-md border border-slate-200/80 dark:border-zinc-700/70 rounded-2xl p-2 shadow-xl grid grid-cols-2 gap-2">
+            <a
+                href="tel:+905304289772"
+                aria-label="Telefonla Ara: +90 530 428 97 72"
+                class="min-h-[48px] px-3 py-2 rounded-xl bg-primary hover:brightness-105 active:scale-[0.98] text-white font-semibold text-sm sm:text-base flex items-center justify-center gap-2 shadow-sm transition">
+                <span class="material-icons-round text-xl" aria-hidden="true">call</span>
+                <span>Hemen Ara</span>
+            </a>
+            <a
+                href="https://wa.me/905304289772"
+                target="_blank"
+                rel="noopener noreferrer"
+                aria-label="WhatsApp ile Sipariş Ver: +90 530 428 97 72"
+                class="min-h-[48px] px-3 py-2 rounded-xl bg-green-600 hover:bg-green-700 active:scale-[0.98] text-white font-semibold text-sm sm:text-base flex items-center justify-center gap-2 shadow-sm transition">
+                <svg xmlns="http://www.w3.org/2000/svg" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                    <path stroke="none" d="M0 0h24v24H0z" fill="none" />
+                    <path d="M3 21l1.65 -3.8a9 9 0 1 1 3.4 2.9l-5.05 .9" />
+                    <path d="M9 10a.5 .5 0 0 0 1 0v-1a.5 .5 0 0 0 -1 0v1a5 5 0 0 0 5 5h1a.5 .5 0 0 0 0 -1h-1a.5 .5 0 0 0 0 1" />
+                </svg>
+                <span>WhatsApp</span>
+            </a>
+        </div>
+    </div>
 
     <div id="image-modal" class="image-modal" aria-hidden="true">
         <div class="image-modal__content" role="dialog" aria-modal="true">
@@ -502,25 +531,12 @@
             return card;
         }
 
-        function createPhoneBanner() {
-            const banner = createEl(
-                'div',
-                'flex items-center gap-3 px-4 py-3 rounded-2xl bg-amber-50 dark:bg-amber-950/30 border border-primary/30 text-amber-900 dark:text-amber-200 shadow-sm'
-            );
-            const iconWrap = createEl(
-                'div',
-                'w-10 h-10 rounded-full bg-primary/15 flex items-center justify-center shrink-0 text-primary'
-            );
-            iconWrap.appendChild(createEl('span', 'material-icons-round text-xl', 'delivery_dining'));
-
-            const textWrap = createEl('div', 'min-w-0');
-            textWrap.appendChild(createEl('p', 'font-display text-lg tracking-wide leading-tight', 'Telefon / Paket Menü'));
-            textWrap.appendChild(
-                createEl('p', 'text-xs text-amber-800/80 dark:text-amber-200/80', 'Paket ve telefon siparişleri için güncel menü fiyatları')
-            );
-
-            banner.append(iconWrap, textWrap);
-            return banner;
+        function setPhoneOrderBarVisible(visible) {
+            const bar = document.getElementById('phone-order-bar');
+            if (bar) {
+                bar.classList.toggle('hidden', !visible);
+            }
+            document.body.classList.toggle('phone-menu-active', Boolean(visible));
         }
 
         function createImagePlaceholder(item, restaurantSlug) {
@@ -685,11 +701,13 @@
             }
 
             updateSwitcher(slug, isPhoneMenu);
+            setPhoneOrderBarVisible(false);
             container.replaceChildren(createLoadingNode());
 
             try {
                 const restaurant = await resolveRestaurantBySlug(slug);
                 if (!restaurant) {
+                    setPhoneOrderBarVisible(false);
                     container.replaceChildren(
                         createStatusCard({
                             icon: 'qr_code_scanner',
@@ -700,6 +718,7 @@
                     return;
                 }
 
+                setPhoneOrderBarVisible(isPhoneMenu);
                 document.title = isPhoneMenu ? `${restaurant.name} — Telefon Menü` : restaurant.name;
 
                 const visibilityFilter = isPhoneMenu
@@ -755,10 +774,6 @@
                 }
 
                 const fragment = document.createDocumentFragment();
-
-                if (isPhoneMenu) {
-                    fragment.appendChild(createPhoneBanner());
-                }
 
                 fragment.appendChild(createEl('h1', 'font-display text-4xl text-center mb-8 text-primary', restaurant.name));
 
